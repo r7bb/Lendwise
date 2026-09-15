@@ -1,0 +1,134 @@
+# Every path, hyperparameter and threshold the training run reads.
+# Nothing here is duplicated in code: src/lendwise/config.py loads this file and
+# the modules take their values from it, so a run is fully described by this
+# file plus the dataset version it names.
+
+seed: 42
+
+paths:
+  raw_data: data/raw/train.csv
+  snapshot_dir: data/snapshots
+  models: models
+  reports: reports
+  figures: reports/figures
+
+data:
+  # Version tag for the dataset snapshot. Bump this when the raw file changes.
+  # Logged with every run so a model can be traced back to the rows it saw.
+  version: v1
+  target: Loan Sanction Amount (USD)
+  index: Customer ID
+  # -999 is the source file's placeholder for "not recorded", not an amount.
+  missing_sentinel: -999
+  # Name is an identifier, Property ID is an identifier, Property Age is a
+  # verbatim duplicate of Income (USD) in this dataset.
+  drop_columns:
+    - Name
+    - Property Age
+    - Property ID
+  test_size: 0.2
+
+features:
+  # Continuous: clipped at percentiles learned on training folds, then scaled.
+  continuous:
+    - Age
+    - Income (USD)
+    - Loan Amount Request (USD)
+    - Current Loan Expenses (USD)
+    - Credit Score
+    - Property Price
+  # Discrete counts: scaled, not clipped.
+  discrete:
+    - Dependents
+    - No. of Defaults
+    - Co-Applicant
+  # Property Type holds integer codes for a kind of property, not a count, so it
+  # is named here explicitly. Dtype detection alone would leave it in discrete.
+  categorical_extra:
+    - Property Type
+  clip:
+    lower_percentile: 1.0
+    upper_percentile: 99.0
+
+# Stage 1 answers "is anything sanctioned at all". Scored on F1 so that the
+# 26.8 percent of refused applications cannot be ignored by always approving.
+stage1:
+  scoring: f1
+  cv_folds: 5
+  candidates:
+    logistic_regression:
+      max_iter: 1000
+      grid:
+        model__C: [0.1, 1.0, 10.0]
+    random_forest:
+      n_estimators: 200
+      grid:
+        model__max_depth: [null, 15]
+        model__min_samples_leaf: [1, 5]
+    gradient_boosting:
+      n_estimators: 200
+      grid:
+        model__learning_rate: [0.05, 0.1]
+        model__max_depth: [3, 5]
+
+# Stage 2 answers "how much", fitted and scored on approved rows only.
+stage2:
+  scoring: neg_root_mean_squared_error
+  cv_folds: 5
+  # Drop neural_network from this list to train and serve without torch, which
+  # takes roughly 2 GB out of the serving image. Kept on by default so the run
+  # reproduces the notebook's six-way comparison.
+  candidates:
+    - linear_regression
+    - pca_linear_regression
+    - random_forest
+    - gradient_boosting
+    - neural_network
+  pca:
+    n_components: 10
+  random_forest:
+    grid:
+      model__n_estimators: [100, 300]
+      model__max_depth: [null, 15]
+      model__min_samples_leaf: [1, 2]
+      model__max_features: [null, sqrt]
+  gradient_boosting:
+    grid:
+      model__learning_rate: [0.05, 0.1]
+      model__max_depth: [3, 5]
+      model__n_estimators: [100, 200]
+      model__subsample: [0.8, 1.0]
+  neural_network:
+    epochs: 50
+    batch_size: 16
+    learning_rate: 0.001
+    adam_eps: 1.0e-7
+    val_size: 0.2
+    dropout: 0.3
+    # Widths of the Linear layers after the input, in order. The last is the
+    # single output unit.
+    hidden: [64, 128, 64, 64, 32, 32, 16, 1]
+    # Layers carrying an explicit L2 term in the loss, as [layer index, lambda].
+    # The penalty is added to the loss rather than passed as Adam's weight_decay
+    # so that it lands on exactly these three layers instead of every parameter.
+    l2_penalties:
+      - [2, 0.3]
+      - [8, 0.1]
+      - [13, 0.5]
+
+explain:
+  # SHAP is computed on a sample, not the full test set. TreeExplainer over
+  # 6,000 rows takes minutes and the ranking is stable well below that.
+  sample_size: 500
+  top_features: 5
+
+# Slices reported at evaluation time. Phase 4 turns these into a promotion gate;
+# reporting them from Phase 0 means the numbers exist before the gate needs them.
+evaluate:
+  slices:
+    - column: Income (USD)
+      bins: 4
+    - column: Credit Score
+      bins: 4
+    - column: Gender
+    - column: Income Stability

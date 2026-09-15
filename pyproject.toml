@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lendwise"
+version = "0.1.0"
+description = "Two-stage loan sanction amount estimation, trained and served reproducibly"
+requires-python = ">=3.11"
+dynamic = ["dependencies"]
+
+[project.scripts]
+lendwise-train = "lendwise.train:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# E731 flags the `pre = lambda: ...` helpers in train.py, which are there to
+# build a fresh preprocessor per candidate rather than share one fitted object.
+ignore = ["E731"]
